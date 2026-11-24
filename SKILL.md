@@ -226,7 +226,14 @@ orange, green, blue, purple, teal; never red — red stays for review notes) and
 - `"outline"` — each tree's boxes and arrows drawn in its colour; text stays black. An arrow
   between two trees takes the branch's colour.
 - `"outline+text"` — like outline, and the text is coloured too.
-The owner is choosing between these (2026-11-24); until then use `frame`.
+**The owner chose `frame` (2026-11-24) — use it by default.** It must look good, not just be exact:
+- **Calm outline.** The outline bridges the small gaps between neighbouring boxes of the same tree
+  and ignores small steps; it only follows the shape where it really changes. build_flow.py does
+  this (edges within 60px snap together, dips narrower than ~520px and steps under ~90px are
+  filled) — but never so far that it covers another tree's box.
+- **Labels never sit on anything.** A tree label goes in clear space next to its outline — never
+  over an arrow, an arrow label, a box or another outline (it slides along the outline's edges and
+  takes the first free spot).
 
 ## Rule 1 — Nothing hidden
 

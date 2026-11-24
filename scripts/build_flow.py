@@ -294,11 +294,26 @@ FRAME_PAD = 45
 TREE_LABEL_SIZE = 32  # big enough to read on the whole-canvas view
 
 
-def _tree_skyline(rects: list[tuple[float, float, float, float]], pad: float) -> list[tuple[float, float]]:
+def _tree_skyline(rects: list[tuple[float, float, float, float]], pad: float,
+                  avoid: list | None = None) -> list[tuple[float, float]]:
     """A dashed outline hugging a tree's boxes: the union of their padded rectangles, traced as a
     stepped polygon (top edge left->right, bottom edge right->left), so it never cuts through
     another tree's boxes the way one big bounding box would."""
     R = [(x - pad, y - pad, x + w + pad, y + h + pad) for x, y, w, h in rects]
+    # Snap left / right edges that are within 60px of each other to the outermost one, so boxes of
+    # slightly different widths in one column don't leave 14px slivers that break the outline up.
+    def _snap(vals, outer):
+        vals = sorted(set(vals))
+        groups, cur = [], [vals[0]]
+        for v in vals[1:]:
+            if v - cur[-1] <= 60:
+                cur.append(v)
+            else:
+                groups.append(cur); cur = [v]
+        groups.append(cur)
+        return {v: outer(g) for g in groups for v in g}
+    sl, sr = _snap([r[0] for r in R], min), _snap([r[2] for r in R], max)
+    R = [(sl[r[0]], r[1], sr[r[2]], r[3]) for r in R]
     xs = sorted({r[0] for r in R} | {r[2] for r in R})
     slabs = []
     for x0, x1 in zip(xs, xs[1:]):
@@ -329,6 +344,80 @@ def _tree_skyline(rects: list[tuple[float, float, float, float]], pad: float) ->
             bridged.append([p_[1], s[0], top_, bot_])
         bridged.append(s)
     merged = bridged
+    # Calm the outline (owner, 2026-11-24: "no need of so much detailing between adjacent boxes of
+    # the same tree ... it should look good"): fill narrow notches and flatten small steps, as long
+    # as the filled area never covers another tree's box. Repeat until nothing changes.
+    A = [(x - pad / 2, y - pad / 2, x + w + pad / 2, y + h + pad / 2) for x, y, w, h in (avoid or [])]
+
+    def free(x0, x1, y0, y1):
+        lo, hi = min(y0, y1), max(y0, y1)
+        return not any(a[0] < x1 and a[2] > x0 and a[1] < hi and a[3] > lo for a in A)
+
+    NOTCH_W, STEP_H = 520.0, 90.0
+
+    def _fill_runs(k, deeper):  # k=2 top edge (dip = larger y), k=3 bottom edge (dip = smaller y)
+        n, did = len(merged), False
+        for i in range(1, n - 1):
+            edge = merged[i - 1][k]
+            if not deeper(merged[i][k], edge):
+                continue
+            j = i
+            while j + 1 < n and deeper(merged[j + 1][k], edge) and merged[j + 1][1] - merged[i][0] <= NOTCH_W:
+                j += 1
+            if j + 1 >= n or merged[j][1] - merged[i][0] > NOTCH_W:
+                continue
+            want = max(edge, merged[j + 1][k]) if k == 2 else min(edge, merged[j + 1][k])
+            run = merged[i:j + 1]
+            if all(deeper(s[k], want) for s in run) and all(
+                    free(s[0], s[1], want, s[k]) for s in run):
+                for s in run:
+                    s[k] = want
+                did = True
+        return did
+
+    for _ in range(20):
+        a_ = _fill_runs(2, lambda v, e: v > e + 0.5)
+        b_ = _fill_runs(3, lambda v, e: v < e - 0.5)
+        if not (a_ or b_):
+            break
+    for _ in range(40):
+        changed = False
+        for i in range(len(merged)):
+            s = merged[i]
+            L = merged[i - 1] if i > 0 else None
+            Rn = merged[i + 1] if i + 1 < len(merged) else None
+            # top edge (smaller y = higher): a dip between two higher neighbours, or a small step
+            cands = [n[2] for n in (L, Rn) if n is not None]
+            if cands:
+                if L and Rn and s[2] > L[2] and s[2] > Rn[2] and s[1] - s[0] <= NOTCH_W:
+                    want = max(L[2], Rn[2])
+                elif any(0 < s[2] - c <= STEP_H for c in cands):
+                    want = min(c for c in cands if 0 < s[2] - c <= STEP_H)
+                else:
+                    want = s[2]
+                if want < s[2] and free(s[0], s[1], want, s[2]):
+                    s[2] = want
+                    changed = True
+            cands = [n[3] for n in (L, Rn) if n is not None]
+            if cands:
+                if L and Rn and s[3] < L[3] and s[3] < Rn[3] and s[1] - s[0] <= NOTCH_W:
+                    want = min(L[3], Rn[3])
+                elif any(0 < c - s[3] <= STEP_H for c in cands):
+                    want = max(c for c in cands if 0 < c - s[3] <= STEP_H)
+                else:
+                    want = s[3]
+                if want > s[3] and free(s[0], s[1], s[3], want):
+                    s[3] = want
+                    changed = True
+        if not changed:
+            break
+    calm: list[list[float]] = []
+    for s in merged:
+        if calm and calm[-1][2:] == s[2:]:
+            calm[-1][1] = s[1]
+        else:
+            calm.append(list(s))
+    merged = calm
     top, bot = [], []
     for x0, x1, y0, y1 in merged:
         top += [(x0, y0), (x1, y0)]
@@ -337,6 +426,48 @@ def _tree_skyline(rects: list[tuple[float, float, float, float]], pad: float) ->
     pts = top + bot
     pts.append(pts[0])
     return pts
+
+
+def _place_tree_label(b: "Builder", i: int, label: str, col: str, pts) -> None:
+    """Put a tree's label next to its outline where it touches NOTHING else — no box, no text,
+    no arrow, no other outline (owner, 2026-11-24: the TREE 3 label sat on an arrow and its label).
+    Candidates: above / below each horizontal edge of the outline, right end first."""
+    lw, lh = text_w(label, TREE_LABEL_SIZE), TREE_LABEL_SIZE * LH
+    rects, segs = [], []
+    for el in b.elements:
+        if el["type"] in ("arrow", "line"):
+            P = [(el["x"] + q[0], el["y"] + q[1]) for q in el["points"]]
+            segs += list(zip(P, P[1:]))
+        else:
+            rects.append((el["x"], el["y"], el["width"], el["height"]))
+    own = list(zip(pts, pts[1:]))
+    edges = sorted([s for s in own if abs(s[0][1] - s[1][1]) < 0.5],
+                   key=lambda s: (min(s[0][1], s[1][1]), -max(s[0][0], s[1][0])))
+    gap = 10
+    cands = []
+    for (a, c) in edges:
+        xr, xl, y = max(a[0], c[0]), min(a[0], c[0]), a[1]
+        if xr - xl < lw:
+            continue
+        # slide along the edge from its right end, above it first, then below it
+        steps = [xr - lw - k * 40 for k in range(int((xr - xl - lw) // 40) + 1)]
+        cands += [(sx_, y - lh - gap) for sx_ in steps] + [(sx_, y + gap) for sx_ in steps]
+
+    def clash(x, y):
+        box = (x - 8, y - 8, lw + 16, lh + 16)
+        area = 0.0
+        for r in rects:
+            ox = min(r[0] + r[2], box[0] + box[2]) - max(r[0], box[0])
+            oy = min(r[1] + r[3], box[1] + box[3]) - max(r[1], box[1])
+            if ox > 0 and oy > 0:
+                area += ox * oy
+        area += sum(2000.0 for s in segs if _hits(s, box, pad=0))
+        return area
+
+    if not cands:
+        cands = [(pts[0][0], pts[0][1] - lh - gap)]
+    x, y = min(cands, key=lambda c: (clash(*c) > 0, clash(*c)))
+    b.text(f"treelabel_{i}", x, y, [label], TREE_LABEL_SIZE, color=col)
 
 
 def apply_tree_style(b: "Builder", spec: "Spec", data: dict, boxes: dict) -> list[str]:
@@ -382,6 +513,7 @@ def apply_tree_style(b: "Builder", spec: "Spec", data: dict, boxes: dict) -> lis
             el["strokeColor"] = color(i)
 
     lines = []
+    pending_labels = []  # labels go in after EVERY outline exists, so none can cross a later one
     for i, tr in enumerate(trees):
         top = [nid for nid in tr.get("nodes", []) if f"box_{nid}" in b.by_id]
         rects = [boxes[nid] for nid in top if nid in boxes]
@@ -389,7 +521,9 @@ def apply_tree_style(b: "Builder", spec: "Spec", data: dict, boxes: dict) -> lis
             continue
         label = tr.get("label") or f"TREE {i + 1}"
         if style == "frame":
-            pts = _tree_skyline(rects, FRAME_PAD)
+            others = [boxes[k] for k in boxes if k not in set(top) and spec.parent.get(k) is None
+                      and tree_for(k) is not None and tree_for(k) != i]
+            pts = _tree_skyline(rects, FRAME_PAD, others)
             x0 = min(p[0] for p in pts); y0 = min(p[1] for p in pts)
             rel = [[round(px - x0, 2), round(py - y0, 2)] for px, py in pts]
             el = b._base(f"treeframe_{i}", "line", x0, y0, max(r[0] for r in rel), max(r[1] for r in rel))
@@ -397,15 +531,14 @@ def apply_tree_style(b: "Builder", spec: "Spec", data: dict, boxes: dict) -> lis
                        "points": rel, "lastCommittedPoint": None, "startBinding": None,
                        "endBinding": None, "startArrowhead": None, "endArrowhead": None,
                        "roundness": None})
-            # label just above the outline's right-most top step
-            tx_ = max(p[0] for p in pts if abs(p[1] - y0) < 0.5)
-            b.text(f"treelabel_{i}", tx_ - text_w(label, TREE_LABEL_SIZE), y0 - TREE_LABEL_SIZE * LH - 6,
-                   [label], TREE_LABEL_SIZE, color=color(i))
+            pending_labels.append((i, label, color(i), pts))
         else:
             x1 = max(r[0] + r[2] for r in rects); y0 = min(r[1] for r in rects)
             b.text(f"treelabel_{i}", x1 - text_w(label, TREE_LABEL_SIZE), y0 - TREE_LABEL_SIZE * LH - 14,
                    [label], TREE_LABEL_SIZE, color=color(i))
         lines.append(f"tree {i + 1} ({color(i)}, {style}): {label} — {len(top)} boxes")
+    for args in pending_labels:
+        _place_tree_label(b, *args)
     return lines
 
 

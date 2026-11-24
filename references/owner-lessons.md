@@ -11,6 +11,7 @@ Read this before every diagram. Add a row whenever the owner rearranges or corre
 
 | Date | What the owner did / said | Rule (and where it now lives) |
 |---|---|---|
+| 2026-11-24 | Chose tree style "frame". Then: "text don't get in between" (TREE 3 label sat on an arrow label) and "no need of so much detailing between adjacent boxes of same tree ... it needs to look good". | Default treeStyle = frame; calm outlines (snap edges, fill dips/steps, never over another tree); labels placed in free space only. |
 | 2026-11-24 | Compared their drawing with mine: their fan-in arrows meet one trunk and the middle one is straight; their "status ok" pair leaves from one point and splits. Mine had two trunks, a wiggling middle arrow and two parallel lines. | Symmetric bus + one centre line for the main line (SKILL.md "Arrows"; build_flow.py route() and layout_group()). |
 | 2026-11-24 | "I attach arrows to cardinal points" (middle of each side): Blocks 2/4/6 joined at one point on Stitch's left; Blocks 1 and 5 kept separate parallel arrows on top; Block 3 into the bottom middle. | Cardinal-point rule in SKILL.md "Arrows"; automatic in build_flow.py route(). Replaced the old "stagger arrows on the hub" rule. |
 | 2026-11-24 | (found while fixing the nested boxes) The spine flipped between one row and a snake whenever boxes got narrower. | A main line of 7 columns or fewer never wraps (SPINE_NO_WRAP in build_flow.py). |
