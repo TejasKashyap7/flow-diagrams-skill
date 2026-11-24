@@ -285,11 +285,138 @@ def suggest_wrap(desc: str, current: float) -> int | None:
     return None
 
 
+# ---------------------------------------------------------------- tree colours
+# One colour per tree, so a reader sees which branch grew out of which (owner, 2026-11-24).
+# Red (#e03131) is never a tree colour: it stays reserved for review notes.
+TREE_COLORS = ["#f08c00", "#2f9e44", "#1971c2", "#9c36b5", "#0c8599", "#e8590c"]
+TREE_STYLES = ("frame", "outline", "outline+text")
+FRAME_PAD = 45
+TREE_LABEL_SIZE = 32  # big enough to read on the whole-canvas view
+
+
+def _tree_skyline(rects: list[tuple[float, float, float, float]], pad: float) -> list[tuple[float, float]]:
+    """A dashed outline hugging a tree's boxes: the union of their padded rectangles, traced as a
+    stepped polygon (top edge left->right, bottom edge right->left), so it never cuts through
+    another tree's boxes the way one big bounding box would."""
+    R = [(x - pad, y - pad, x + w + pad, y + h + pad) for x, y, w, h in rects]
+    xs = sorted({r[0] for r in R} | {r[2] for r in R})
+    slabs = []
+    for x0, x1 in zip(xs, xs[1:]):
+        hit = [r for r in R if r[0] < x1 - 0.5 and r[2] > x0 + 0.5]
+        if hit:
+            slabs.append([x0, x1, min(r[1] for r in hit), max(r[3] for r in hit)])
+    merged: list[list[float]] = []
+    for s in slabs:
+        if merged and abs(merged[-1][1] - s[0]) < 0.5 and merged[-1][2:] == s[2:]:
+            merged[-1][1] = s[1]
+        else:
+            merged.append(s)
+    if not merged:
+        return []
+    # Bridge horizontal gaps between columns with a corridor, so the outline steps around the gap
+    # instead of jumping diagonally across it: the vertical overlap of the two neighbours, or (if
+    # they don't overlap) the space between them.
+    bridged = [merged[0]]
+    for s in merged[1:]:
+        p_ = bridged[-1]
+        if s[0] - p_[1] > 0.5:
+            top_, bot_ = max(p_[2], s[2]), min(p_[3], s[3])
+            if bot_ - top_ < 2 * pad:
+                if p_[3] < s[2]:
+                    top_, bot_ = p_[3] - 2 * pad, s[2] + 2 * pad
+                elif s[3] < p_[2]:
+                    top_, bot_ = s[3] - 2 * pad, p_[2] + 2 * pad
+            bridged.append([p_[1], s[0], top_, bot_])
+        bridged.append(s)
+    merged = bridged
+    top, bot = [], []
+    for x0, x1, y0, y1 in merged:
+        top += [(x0, y0), (x1, y0)]
+    for x0, x1, y0, y1 in reversed(merged):
+        bot += [(x1, y1), (x0, y1)]
+    pts = top + bot
+    pts.append(pts[0])
+    return pts
+
+
+def apply_tree_style(b: "Builder", spec: "Spec", data: dict, boxes: dict) -> list[str]:
+    style = data.get("treeStyle", "frame")
+    if style not in TREE_STYLES:
+        return [f"unknown treeStyle {style!r} — use one of {TREE_STYLES}"]
+    tree_of: dict[str, int] = {}
+    trees = data["trees"]
+    for i, tr in enumerate(trees):
+        for nid in tr.get("nodes", []):
+            tree_of[nid] = i
+
+    def tree_for(nid):
+        cur = nid
+        while cur is not None:
+            if cur in tree_of:
+                return tree_of[cur]
+            cur = spec.parent.get(cur)
+        return None
+
+    def color(i):
+        return trees[i].get("color") or TREE_COLORS[i % len(TREE_COLORS)]
+
+    for el in b.elements:
+        own = b.owner_of.get(el["id"])
+        if el.get("strokeColor") == RED or own is None:
+            continue
+        if isinstance(own, tuple):  # an arrow, or its label: the branch's colour wins over tree 1
+            ti = [tree_for(own[1]), tree_for(own[2])]
+            ti = [x for x in ti if x is not None]
+            if not ti:
+                continue
+            i = max(ti)
+        else:
+            i = tree_for(own)
+            if i is None:
+                continue
+        if style == "frame":
+            continue
+        if el["type"] in ("rectangle", "arrow", "line"):
+            el["strokeColor"] = color(i)
+        elif el["type"] == "text" and style == "outline+text":
+            el["strokeColor"] = color(i)
+
+    lines = []
+    for i, tr in enumerate(trees):
+        top = [nid for nid in tr.get("nodes", []) if f"box_{nid}" in b.by_id]
+        rects = [boxes[nid] for nid in top if nid in boxes]
+        if not rects:
+            continue
+        label = tr.get("label") or f"TREE {i + 1}"
+        if style == "frame":
+            pts = _tree_skyline(rects, FRAME_PAD)
+            x0 = min(p[0] for p in pts); y0 = min(p[1] for p in pts)
+            rel = [[round(px - x0, 2), round(py - y0, 2)] for px, py in pts]
+            el = b._base(f"treeframe_{i}", "line", x0, y0, max(r[0] for r in rel), max(r[1] for r in rel))
+            el.update({"strokeColor": color(i), "strokeStyle": "dashed", "strokeWidth": 2,
+                       "points": rel, "lastCommittedPoint": None, "startBinding": None,
+                       "endBinding": None, "startArrowhead": None, "endArrowhead": None,
+                       "roundness": None})
+            # label just above the outline's right-most top step
+            tx_ = max(p[0] for p in pts if abs(p[1] - y0) < 0.5)
+            b.text(f"treelabel_{i}", tx_ - text_w(label, TREE_LABEL_SIZE), y0 - TREE_LABEL_SIZE * LH - 6,
+                   [label], TREE_LABEL_SIZE, color=color(i))
+        else:
+            x1 = max(r[0] + r[2] for r in rects); y0 = min(r[1] for r in rects)
+            b.text(f"treelabel_{i}", x1 - text_w(label, TREE_LABEL_SIZE), y0 - TREE_LABEL_SIZE * LH - 14,
+                   [label], TREE_LABEL_SIZE, color=color(i))
+        lines.append(f"tree {i + 1} ({color(i)}, {style}): {label} — {len(top)} boxes")
+    return lines
+
+
 # ---------------------------------------------------------------- element factory
 class Builder:
     def __init__(self) -> None:
         self.elements: list[dict] = []
         self.by_id: dict[str, dict] = {}
+        # who drew each element: a node id, or ("edge", from, to) — used by the tree colours
+        self.owner = None
+        self.owner_of: dict[str, object] = {}
 
     def _base(self, eid: str, etype: str, x, y, w, h) -> dict:
         seed = int(hashlib.md5(eid.encode()).hexdigest()[:8], 16)
@@ -304,6 +431,7 @@ class Builder:
         }
         self.elements.append(el)
         self.by_id[eid] = el
+        self.owner_of[eid] = self.owner
         return el
 
     def rect(self, eid, x, y, w, h, dashed=False, stroke_width=2) -> dict:
@@ -1138,6 +1266,15 @@ def place(spec: Spec, b: Builder, n: dict, sx: float, sy: float, boxes: dict,
     signature still work, it's never populated now). `_box_dx/_box_dy` move the box inside its
     slot when an open end's red marker needs a strip of room above or below it, or when a
     reverse tree is stacked over it (see layout_group)."""
+    _prev_owner, b.owner = b.owner, n["id"]
+    try:
+        _place_body(spec, b, n, sx, sy, boxes, note_boxes, header_boxes)
+    finally:
+        b.owner = _prev_owner
+
+
+def _place_body(spec: Spec, b: Builder, n: dict, sx: float, sy: float, boxes: dict,
+                note_boxes: dict | None = None, header_boxes: dict | None = None) -> None:
     x, y = sx + n.get("_box_dx", 0.0), sy + n.get("_box_dy", 0.0)
     w, h, pad = n["_w"], n["_h"], n["_pad"]
     section = n.get("_section", False)
@@ -1662,6 +1799,14 @@ def label_anchor(pts):
 
 
 def add_arrow(b: Builder, idx: int, e: dict, pts, boxes, label_boxes: list | None = None) -> None:
+    _prev_owner, b.owner = b.owner, ("edge", e["from"], e["to"])
+    try:
+        _add_arrow_body(b, idx, e, pts, boxes, label_boxes)
+    finally:
+        b.owner = _prev_owner
+
+
+def _add_arrow_body(b: Builder, idx: int, e: dict, pts, boxes, label_boxes: list | None = None) -> None:
     aid = f"arrow_{idx}_{e['from']}_{e['to']}"
     x0, y0 = pts[0]
     raw = [(px - x0, py - y0) for px, py in pts]
@@ -1966,6 +2111,8 @@ def build(data: dict) -> tuple[list[dict], list[str]]:
 
     report = build_report(boxes, b.elements, arrow_paths, unresolved, spec, note_boxes, label_boxes,
                            header_boxes, stub_count)
+    if data.get("trees"):
+        report = report + apply_tree_style(b, spec, data, boxes)
     return b.elements, report
 
 
@@ -2243,8 +2390,9 @@ def build_report(boxes: dict, elements: list[dict], arrow_paths, unresolved: lis
 
 
 # ---------------------------------------------------------------- style check
-def check(elements: list[dict]) -> list[str]:
+def check(elements: list[dict], tree_colors: set | None = None) -> list[str]:
     errs = []
+    allowed = {INK, RED} | (tree_colors or set())
     ids = {e["id"] for e in elements if not e.get("isDeleted")}
     for el in elements:
         if el.get("isDeleted"):
@@ -2252,8 +2400,9 @@ def check(elements: list[dict]) -> list[str]:
         t, i = el["type"], el["id"]
         if el.get("roughness", 0) != 0:
             errs.append(f"{i}: roughness {el['roughness']} (must be 0 — no sloppiness)")
-        if el.get("strokeColor") not in (INK, RED):
-            errs.append(f"{i}: strokeColor {el.get('strokeColor')} (only {INK}, or {RED} for review notes)")
+        if el.get("strokeColor") not in allowed:
+            errs.append(f"{i}: strokeColor {el.get('strokeColor')} (only {INK}, {RED} for review notes, "
+                        f"or a tree colour when the spec defines \"trees\")")
         if el.get("backgroundColor") not in ("transparent", None):
             errs.append(f"{i}: has a fill {el.get('backgroundColor')} (boxes are unfilled)")
         if t == "text" and el.get("fontFamily") != FONT:
@@ -2319,7 +2468,9 @@ def main() -> None:
     spec_path = Path(args.spec)
     data = json.loads(spec_path.read_text())
     elements, report = build(data)
-    errs = check(elements)
+    tcols = ({tr.get("color") or TREE_COLORS[i % len(TREE_COLORS)] for i, tr in enumerate(data["trees"])}
+             if data.get("trees") else set())
+    errs = check(elements, tcols)
     if errs:
         print("internal style check failed:\n" + "\n".join(errs), file=sys.stderr)
         sys.exit(2)

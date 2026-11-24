@@ -215,6 +215,19 @@ zoomed screenshots), list what moved and why it reads better, and add a row to
 balancing and fan-in centring were made. Never overwrite the owner's rearranged copy on the
 canvas; save the new build as a new file and offer it.
 
+## One colour per tree
+
+When a diagram grows more than one tree (the main path plus branches traced by branch agents),
+each tree gets its own colour so the reader sees which branch grew out of which. In the spec:
+`"trees": [{"label": "TREE 1: main path", "nodes": [...]}, ...]` (colour optional; default
+orange, green, blue, purple, teal; never red — red stays for review notes) and `"treeStyle"`:
+- `"frame"` — a coloured dashed outline hugging each tree's boxes + a coloured label. Boxes, arrows
+  and text stay black. (Recommended default: text stays easiest to read.)
+- `"outline"` — each tree's boxes and arrows drawn in its colour; text stays black. An arrow
+  between two trees takes the branch's colour.
+- `"outline+text"` — like outline, and the text is coloured too.
+The owner is choosing between these (2026-11-24); until then use `frame`.
+
 ## Rule 1 — Nothing hidden
 
 Every function, flag, threshold, timer and piece of state that touches the flow must be visible
