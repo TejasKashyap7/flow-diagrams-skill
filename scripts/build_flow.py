@@ -750,6 +750,8 @@ def measure(spec: Spec, n: dict) -> None:
             n["_note_lines"] = wrap(note, SIZE_BODY, head_w)
         if n.get("desc"):
             n["_desc_lines"] = wrap(n["desc"], SIZE_BODY, head_w)
+        # the example ("story") line too — it used to keep the narrow first wrap and break early
+        n["_story_lines"], story_w, n["_story_h"] = _measure_story(head_w + 2 * STORY_INSET)
         head_w, head_h = _head_dims()
     n["_head_h"] = head_h
 
