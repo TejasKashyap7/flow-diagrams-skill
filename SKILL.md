@@ -115,6 +115,13 @@ python3 scripts/tree.py --dir flows/sr-tree config --aspect 3.6     # spine wrap
 - **Never shift-click to fix a selection** — it added the owner's boxes instead of removing them.
   If a selection is wrong, Escape and select again.
 - **Delete only your own pasted copy**, then check the owner's drawings are intact afterwards.
+- **Adding to the owner's own arrangement** (e.g. tree frames on a diagram they rearranged by hand):
+  never paste (it lands at the cursor) and never write localStorage directly (the open page can
+  save its in-memory copy over it). Read the box positions from the canvas, compute the new
+  elements locally from THOSE positions, then first copy localStorage `excalidraw` to a backup key,
+  and add the elements through the page's own scene (`updateScene`, found via the React fiber of
+  `.excalidraw`) with history on, so Cmd+Z undoes it. Change nothing that is already there; check
+  the element count afterwards (before + added).
 
 **Where to look: locally, always.** Every "look" is the local `build --look` crop PNG (cheap: one
 small image, exact, no browser). Open Excalidraw in the browser only ONCE, at the very end, to hand
