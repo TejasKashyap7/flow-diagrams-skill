@@ -146,7 +146,7 @@ def spec_of(s) -> dict:
         nodes.append(n)
     for e in s["edges"]:
         ed = {"from": e["from"], "to": e["to"]}
-        for k in ("label", "style", "condition"):
+        for k in ("label", "style", "condition", "via"):
             if e.get(k):
                 ed[k] = e[k]
         edges.append(ed)
@@ -361,9 +361,12 @@ def cmd_add_edge(a):
         for e in s["edges"]:
             if e["from"] == a.frm and e["to"] == a.to:
                 raise Refused(f"edge {a.frm} -> {a.to} already exists")
+        if a.via and a.via not in ("above", "below"):
+            raise Refused("via must be above or below")
         s["edges"].append({"from": a.frm, "to": a.to, "style": a.style,
                            **({"label": a.label} if a.label else {}),
-                           **({"condition": a.condition} if a.condition else {})})
+                           **({"condition": a.condition} if a.condition else {}),
+                           **({"via": a.via} if a.via else {})})
         c.save()
         print(f"edge {a.frm} -> {a.to} ({a.style})")
 
@@ -562,7 +565,9 @@ def main():
 
     p = sub.add_parser("add-edge"); p.add_argument("frm"); p.add_argument("to")
     p.add_argument("--style", default="solid"); p.add_argument("--label", default="")
-    p.add_argument("--condition", default=""); p.set_defaults(f=cmd_add_edge)
+    p.add_argument("--condition", default="")
+    p.add_argument("--via", default="", help="above | below: steer one arrow's detour")
+    p.set_defaults(f=cmd_add_edge)
 
     p = sub.add_parser("leaf"); p.add_argument("--anchor", required=True); p.add_argument("--title", required=True)
     p.add_argument("--line", required=True); p.add_argument("--label", default="")
