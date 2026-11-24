@@ -198,6 +198,15 @@ changed by hand and the rule each change became. The layout ones, all automatic 
 - **Short lines inside parts:** keep each line of a part to about 40 characters, so the text never
   breaks in the middle of a phrase.
 
+### Every change to the skill is a git commit
+This folder is a git repository. After ANY change to SKILL.md, references/ or scripts/ (a rule, a
+fix, a revert), run the self-test, then commit at once with a message that says what changed and
+why (quote the owner's words when the change came from them). Then any earlier version can be
+brought back with `git log` / `git checkout <commit> -- <file>` — the owner once wanted an old
+version back and it was gone. Copying files into flows/skill-backups/ is no longer needed.
+`flows/` is not tracked (large runs, and a company code snapshot). Commit locally only; pushing
+to GitHub publishes the work, so push only when the owner asks.
+
 ### Learn from the owner's edits
 After the owner rearranges a diagram by hand, look at the owner's version (a local export, or a few
 zoomed screenshots), list what moved and why it reads better, and add a row to
