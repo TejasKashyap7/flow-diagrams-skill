@@ -1,5 +1,11 @@
 # Owner lessons — what the owner changed by hand, and the rule that came out of it
 
+**APPROVED LOGIC (2026-11-24):** the owner approved the layout and drawing logic as of git tag
+`approved-2026-11-24` — nested parts, hub balancing, fan-in centring, one centre line, cardinal
+points, symmetric shared trunks, short spines never wrap, big examples. Treat it as the baseline:
+change it only when the owner asks, and if a later change makes things worse, go back with
+`git checkout approved-2026-11-24 -- <file>`.
+
 Read this before every diagram. Add a row whenever the owner rearranges or corrects a diagram
 (see SKILL.md "Learn from the owner's edits"). Newest first.
 
