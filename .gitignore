@@ -1,4 +1,8 @@
+# Diagram runs, test output and old snapshots: large, and flows/code-snapshot-* holds company code.
+flows/
+# Python and tool leftovers
 __pycache__/
 *.pyc
+*.lock
 .DS_Store
 *-workspace/
