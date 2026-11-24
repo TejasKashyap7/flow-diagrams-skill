@@ -1733,6 +1733,23 @@ def route(spec: Spec, boxes: dict, note_boxes: dict, e: dict, lane_counter: list
         return n
 
     to_cardinal_h = (a, z) in FANIN_PAIRS or _side_count("left") == 1
+    if tx + tw_ <= sx - 10 and not via:
+        # Target to the LEFT (a snaked row reads right-to-left, e.g. a reply flowing back): draw it
+        # like the left-to-right case, mirrored — straight from the source's left cardinal point to
+        # the target's right one when they line up, else one elbow — instead of a loop around the
+        # boxes (2026-11-24, the whole-system diagram's return row).
+        lo, hi = max(sy, ty), min(sy + sh, ty + th)
+        cy = ty + th / 2
+        if hi - lo >= 24:
+            yy = cy if lo + 12 <= cy <= hi - 12 else (lo + hi) / 2
+            pts = [(sx - G, yy), (tx + tw_ + G, yy)]
+            if clear(pts):
+                return pts, True
+        y1, y2 = sy + sh / 2, ty + th / 2
+        for mx in ((sx + tx + tw_) / 2, sx - 40, tx + tw_ + 40):
+            pts = [(sx - G, y1), (mx, y1), (mx, y2), (tx + tw_ + G, y2)]
+            if clear(pts):
+                return pts, True
     if tx >= sx + sw + 10 and not via:
         # Symmetric bus (owner's drawing, 2026-11-24). FAN-IN: a column of similar boxes feeding
         # one hub — every arrow leaves its own box at the middle of its right side, they all meet
